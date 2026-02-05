@@ -1,0 +1,160 @@
+<?php
+require_once 'config.php';
+
+if (!isLoggedIn()) {
+    redirect('login.php');
+}
+
+$currentUser = getCurrentUser();
+
+if ($currentUser['type_compte'] != 'commercant') {
+    redirect('index.php');
+}
+
+$stmt = $pdo->prepare("SELECT * FROM annonces_alimentaires WHERE user_id = ? ORDER BY date_creation DESC");
+$stmt->execute([$currentUser['id']]);
+$annonces = $stmt->fetchAll();
+
+if ($_SERVER['REQUEST_METHOD'] == 'POST') {
+    $action = $_POST['action'] ?? '';
+    $annonce_id = $_POST['annonce_id'] ?? '';
+    
+    if ($action == 'supprimer') {
+        $stmt = $pdo->prepare("DELETE FROM annonces_alimentaires WHERE id = ? AND user_id = ?");
+        if ($stmt->execute([$annonce_id, $currentUser['id']])) {
+            $pdo->prepare("DELETE FROM reservations WHERE annonce_id = ? AND type_annonce = 'alimentaire'")->execute([$annonce_id]);
+            header("Location: mes-annonces.php?success=deleted");
+            exit;
+        }
+    } elseif ($action == 'statut') {
+        $nouveau_statut = $_POST['statut'] ?? '';
+        $stmt = $pdo->prepare("UPDATE annonces_alimentaires SET statut = ? WHERE id = ? AND user_id = ?");
+        if ($stmt->execute([$nouveau_statut, $annonce_id, $currentUser['id']])) {
+            header("Location: mes-annonces.php?success=updated");
+            exit;
+        }
+    }
+}
+
+$success = $_GET['success'] ?? '';
+?>
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Mes Annonces Alimentaires - ReValue</title>
+    <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+    <header>
+        <nav>
+            <a href="index.php" class="logo">ReValue</a>
+            <ul>
+                <li><a href="index.php">Accueil</a></li>
+                <li><a href="annonces-alimentaires.php">Produits Alimentaires</a></li>
+                <li><a href="mes-annonces.php">Mes Annonces</a></li>
+                <li><a href="publier-alimentaire.php">Publier</a></li>
+                <li><a href="messages.php">Messages</a></li>
+                <li><a href="mon-compte.php">Mon Compte</a></li>
+                <li><a href="logout.php">Déconnexion</a></li>
+            </ul>
+        </nav>
+    </header>
+
+    <div class="container">
+        <h1>Mes Annonces Alimentaires</h1>
+        <p style="color: #666; margin-bottom: 2rem;">Gérez vos annonces et suivez les réservations</p>
+
+        <?php if ($success == 'deleted'): ?>
+            <div class="alert alert-success">Annonce supprimée avec succès !</div>
+        <?php elseif ($success == 'updated'): ?>
+            <div class="alert alert-success">Statut modifié avec succès !</div>
+        <?php endif; ?>
+
+        <div style="margin-bottom: 2rem;">
+            <a href="publier-alimentaire.php" class="btn btn-primary">+ Publier une nouvelle annonce</a>
+        </div>
+
+        <?php if (count($annonces) > 0): ?>
+            <div class="annonces-grid">
+                <?php foreach ($annonces as $annonce): ?>
+                <div class="annonce-card">
+                    <?php if ($annonce['photo']): ?>
+                        <img src="uploads/<?php echo htmlspecialchars($annonce['photo']); ?>" 
+                             alt="<?php echo htmlspecialchars($annonce['titre']); ?>" 
+                             class="annonce-image">
+                    <?php else: ?>
+                        <div class="annonce-image" style="display: flex; align-items: center; justify-content: center; font-size: 3rem; background: linear-gradient(135deg, #27ae60, #229954); color: white;">
+                            🍎
+                        </div>
+                    <?php endif; ?>
+                    
+                    <div class="annonce-content">
+                        <div class="annonce-title"><?php echo htmlspecialchars($annonce['titre']); ?></div>
+                        <div class="annonce-description">
+                            <?php echo htmlspecialchars(substr($annonce['description'] ?? '', 0, 100)) . '...'; ?>
+                        </div>
+                        
+                        <div class="annonce-meta">
+                            <span class="badge badge-info"><?php echo ucfirst(str_replace('_', ' ', $annonce['categorie'])); ?></span>
+                            <span><?php echo htmlspecialchars($annonce['quantite'] ?? 'N/A'); ?></span>
+                        </div>
+                        
+                        <div style="margin: 1rem 0;">
+                            <span style="text-decoration: line-through; color: #95a5a6;">
+                                <?php echo number_format($annonce['prix_initial'] ?? 0, 2); ?> DA
+                            </span>
+                            <span class="prix" style="margin-left: 0.5rem;">
+                                <?php echo number_format($annonce['prix_reduit'], 2); ?> DA
+                            </span>
+                        </div>
+                        
+                        <div class="annonce-meta">
+                            <span>Disponible: <?php echo date('d/m/Y', strtotime($annonce['date_disponibilite'])); ?></span>
+                        </div>
+                        
+                        <div class="annonce-meta">
+                            <span class="badge" style="background: <?php echo $annonce['statut'] == 'disponible' ? '#27ae60' : ($annonce['statut'] == 'reserve' ? '#f39c12' : '#e74c3c'); ?>;">
+                                <?php echo ucfirst($annonce['statut']); ?>
+                            </span>
+                        </div>
+                        
+                        <div style="display: flex; gap: 0.5rem; margin-top: 1rem;">
+                            <a href="detail-alimentaire.php?id=<?php echo $annonce['id']; ?>" class="btn btn-secondary btn-small">Voir</a>
+                            
+                            <form method="POST" action="" style="flex: 1;">
+                                <input type="hidden" name="annonce_id" value="<?php echo $annonce['id']; ?>">
+                                <input type="hidden" name="action" value="statut">
+                                <select name="statut" class="form-control btn-small" style="display: inline-block; width: auto; flex: 1;" onchange="this.form.submit();">
+                                    <option value="disponible" <?php echo $annonce['statut'] == 'disponible' ? 'selected' : ''; ?>>Disponible</option>
+                                    <option value="reserve" <?php echo $annonce['statut'] == 'reserve' ? 'selected' : ''; ?>>Réservé</option>
+                                    <option value="vendu" <?php echo $annonce['statut'] == 'vendu' ? 'selected' : ''; ?>>Vendu</option>
+                                </select>
+                            </form>
+                            
+                            <form method="POST" action="" onsubmit="return confirm('Êtes-vous sûr ?');" style="flex: 1;">
+                                <input type="hidden" name="annonce_id" value="<?php echo $annonce['id']; ?>">
+                                <input type="hidden" name="action" value="supprimer">
+                                <button type="submit" class="btn btn-danger btn-small" style="width: 100%;">Supprimer</button>
+                            </form>
+                        </div>
+                    </div>
+                </div>
+                <?php endforeach; ?>
+            </div>
+        <?php else: ?>
+            <div class="card">
+                <p style="text-align: center; padding: 3rem; color: #95a5a6;">
+                    Vous n'avez pas encore publié d'annonce.<br>
+                    <a href="publier-alimentaire.php" style="color: #f39c12; font-weight: 500;">Publiez votre première annonce</a>
+                </p>
+            </div>
+        <?php endif; ?>
+    </div>
+
+    <footer>
+        <p>&copy; 2026 ReValue - Hackathon Anti-Gaspillage. Tous droits réservés.</p>
+    </footer>
+</body>
+</html>
